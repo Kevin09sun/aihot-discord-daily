@@ -1,7 +1,10 @@
+import datetime as dt
+import gzip
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import aihot_daily as a
 
@@ -35,6 +38,59 @@ def english(**kwargs):
     return a.translate(a.normalize(report(**kwargs)), fake_translator)
 
 
+class RequestTests(unittest.TestCase):
+    def send(self, payload, encoding=None):
+        seen = {}
+
+        class FakeResponse:
+            headers = {"Content-Encoding": encoding} if encoding else {}
+
+            def read(self):
+                return gzip.compress(payload) if encoding == "gzip" else payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        def fake_urlopen(req, timeout):
+            seen["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return FakeResponse()
+
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            return a.request("Test", "https://example.com/api"), seen
+
+    def test_asks_for_gzip_and_decompresses_it(self):
+        body, seen = self.send(b'{"ok": true}', "gzip")
+        self.assertEqual(body, b'{"ok": true}')
+        self.assertEqual(seen["headers"]["accept-encoding"], "gzip")
+
+    def test_uncompressed_response_is_unchanged(self):
+        body, _seen = self.send(b"plain")
+        self.assertEqual(body, b"plain")
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_posts_at_seven_in_winter_and_summer(self):
+        # 12:00 UTC is 7:00 a.m. EST; 11:00 UTC is 7:00 a.m. EDT.
+        self.assertTrue(a.should_post_now(dt.datetime(2026, 11, 30, 12, 0, tzinfo=dt.timezone.utc), "2026-11-29"))
+        self.assertTrue(a.should_post_now(dt.datetime(2026, 7, 1, 11, 0, tzinfo=dt.timezone.utc), "2026-06-30"))
+
+    def test_waits_until_seven_eastern(self):
+        self.assertFalse(a.should_post_now(dt.datetime(2026, 11, 30, 11, 59, tzinfo=dt.timezone.utc), "2026-11-29"))
+        self.assertFalse(a.should_post_now(dt.datetime(2026, 7, 1, 10, 59, tzinfo=dt.timezone.utc), "2026-06-30"))
+
+    def test_posts_only_once_per_eastern_day(self):
+        self.assertFalse(a.should_post_now(dt.datetime(2026, 11, 30, 13, 0, tzinfo=dt.timezone.utc), "2026-11-30"))
+        self.assertFalse(a.should_post_now(dt.datetime(2026, 11, 30, 23, 0, tzinfo=dt.timezone.utc), "2026-11-30"))
+
+    def test_tomorrows_report_is_held_until_morning(self):
+        # 04:00 UTC Dec 1 is 11 p.m. Eastern Nov 30, and Dec 1 in Beijing.
+        self.assertTrue(a.report_is_for_later_day("2026-12-01", dt.datetime(2026, 12, 1, 4, 0, tzinfo=dt.timezone.utc)))
+        self.assertFalse(a.report_is_for_later_day("2026-12-01", dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)))
+
+
 class NormalizeTests(unittest.TestCase):
     def test_uses_original_link_only(self):
         item = a.normalize(report())["sections"][0]["items"][0]
@@ -60,9 +116,15 @@ class NormalizeTests(unittest.TestCase):
     def test_null_lead_is_allowed(self):
         self.assertIsNone(a.normalize(report(lead=False))["lead"])
 
-    def test_empty_report_raises(self):
+    def test_empty_report_without_a_lead_raises(self):
         with self.assertRaises(a.FetchError):
-            a.normalize(report(items=0, flashes=0))
+            a.normalize(report(items=0, flashes=0, lead=False))
+
+    def test_quiet_day_with_only_a_lead_is_allowed(self):
+        digest = english(items=0, flashes=0)
+        description = a.build_embeds(digest)[0]["description"]
+        self.assertIn("english 标题0", description)
+        self.assertIn("english 导语", description)
 
     def test_digest_has_no_gallery(self):
         self.assertNotIn("gallery", a.normalize(report()))
