@@ -2,10 +2,10 @@ name: Daily AI report
 
 on:
   schedule:
-    # AIHOT publishes at 00:00 UTC (08:00 Beijing). The second run is a backup
-    # for a late report or a failed run; it does nothing if the first one posted.
-    - cron: "17 0 * * *"
-    - cron: "47 2 * * *"
+    # AIHOT publishes at 00:00 UTC (08:00 Beijing). Check every hour: GitHub
+    # starts scheduled runs late, so the first run at or after 7:00 a.m. Eastern
+    # posts the report, and later runs do nothing that day.
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -39,8 +39,10 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run }}
           FORCE: ${{ inputs.force }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
         run: |
           args=()
+          if [ "$SCHEDULED" = "true" ]; then args+=(--scheduled); fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ "$FORCE" = "true" ]; then args+=(--force); fi
           python aihot_daily.py "${args[@]}"

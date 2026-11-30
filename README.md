@@ -2,7 +2,9 @@
 
 Posts a concise English digest of the [AIHOT](https://aihot.news) daily report to a Discord channel each day. It runs on GitHub Actions and has no dependencies beyond Python.
 
-Each report is posted at about 00:17 UTC, shortly after AIHOT publishes it at 00:00 UTC. A second run at 02:47 UTC acts as a backup and does nothing if the report is already posted. GitHub can start scheduled runs late.
+Each report is posted at 7:00 a.m. Eastern (12:00 UTC in winter, 11:00 UTC in summer). AIHOT publishes the report at 00:00 UTC, the previous evening in Eastern time.
+
+GitHub often starts scheduled runs late, by hours, so the workflow checks every hour instead of relying on one run. A run before 7 a.m. Eastern does nothing. The first run at or after 7 posts, and later runs that day do nothing. If a report is published early, in the evening Eastern time, it waits for the next morning.
 
 ## Setup
 
@@ -22,6 +24,7 @@ One compact message:
 - The top story, with a one-sentence summary
 - One-line headlines grouped by topic, with long headlines cut to their main clause. Each story appears only once, and quick hits that repeat an already-listed headline are dropped.
 - Up to 5 quick hits (`MAX_QUICK_HITS`)
+- On a quiet day AIHOT may send only a lead, with no sections or quick hits; that lead is posted on its own
 
 The message is only split when a very long report needs more room. There are no images: preview images from source pages were usually irrelevant and made the post much longer.
 
@@ -36,8 +39,10 @@ Under Actions → Daily AI report → Run workflow:
 
 ## Configuration
 
-- **Time:** change the `cron` lines in `.github/workflows/daily.yml`. Times are in UTC.
+- **Time:** `POST_HOUR` and `EASTERN` in `aihot_daily.py` set 7 a.m. Eastern; the hourly `cron` line in `.github/workflows/daily.yml` controls how often the time is checked.
 - **Duplicates:** the last posted date is stored in `state/last_posted.txt`.
+
+AIHOT only serves compressed responses, so the script asks for gzip and decompresses what it receives.
 
 ## Tests
 

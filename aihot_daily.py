@@ -11,6 +11,7 @@ Environment:
 import argparse
 import copy
 import datetime as dt
+import gzip
 import html
 import json
 import os
@@ -20,7 +21,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 REPORT_URL = "https://aihot.news/api/v1/dailies/latest"
 TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-CN&tl=en&dt=t"
@@ -42,6 +45,12 @@ MAX_BATCH_CHARS = 4000
 MAX_MYMEMORY_CHARS = 150  # MyMemory allows 500 bytes per request
 TRANSLATION_PAUSE_SECONDS = 1
 
+# The digest is posted at 7:00 a.m. Eastern. Scheduled runs happen every hour
+# because GitHub starts them late; the first run after that hour posts, and the
+# run also checks that the report is not for a later day.
+POST_HOUR = 7
+EASTERN = ZoneInfo("America/New_York")
+
 EMBED_COLOR = 0x5865F2
 SECTION_STYLES = {
     "模型发布/更新": ("🧠", "Models"),
@@ -61,13 +70,27 @@ class FetchError(RuntimeError):
     pass
 
 
+def decode_body(raw, encoding):
+    """Undo a response's Content-Encoding; AIHOT sends compressed responses only."""
+    encoding = (encoding or "").strip().lower()
+    try:
+        if encoding in ("gzip", "x-gzip"):
+            return gzip.decompress(raw)
+        if encoding == "deflate":
+            return zlib.decompress(raw)
+    except (OSError, zlib.error) as err:
+        raise FetchError(f"could not decompress response: {err}") from None
+    return raw
+
+
 def request(label, url, body=None, form=None, attempts=4, sleep=time.sleep):
     """Send a request, retrying rate limits, server errors and network failures.
 
     Errors name `label` rather than `url`, which may be the secret webhook.
     """
     data = None
-    all_headers = {"User-Agent": USER_AGENT}
+    # AIHOT refuses requests without this header (HTTP 406: compression required).
+    all_headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         all_headers["Content-Type"] = "application/json"
@@ -80,7 +103,7 @@ def request(label, url, body=None, form=None, attempts=4, sleep=time.sleep):
         delay = 2 ** (attempt + 1)
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
-                return resp.read()
+                return decode_body(resp.read(), resp.headers.get("Content-Encoding"))
         except urllib.error.HTTPError as err:
             detail = err.read()[:300].decode("utf-8", "replace")
             problem = f"HTTP {err.code}: {detail}"
@@ -140,7 +163,8 @@ def normalize(report):
             sections.append({"label": clean(section.get("label")), "items": items})
     flashes = [normalize_item(i) for i in report.get("flashes") or [] if i.get("title")]
     flashes = flashes[:MAX_QUICK_HITS]
-    if not sections and not flashes:
+    # A quiet day can have only a lead, with no sections or flashes.
+    if not sections and not flashes and not (lead and clean(lead.get("title"))):
         raise FetchError(f"AIHOT report {report.get('date')} has no items")
     return {
         "date": report["date"],
@@ -428,12 +452,33 @@ def already_posted(date, last_posted):
     return bool(last_posted) and date <= last_posted
 
 
+def eastern_time(now=None):
+    return (now or dt.datetime.now(dt.timezone.utc)).astimezone(EASTERN)
+
+
+def should_post_now(now=None, last_posted=""):
+    """Whether a scheduled run should fetch and post right now.
+
+    Wait until 7 a.m. Eastern, and don't post twice on the same Eastern day.
+    Report dates are Beijing dates, which match the Eastern date at that hour.
+    """
+    local = eastern_time(now)
+    return local.hour >= POST_HOUR and not already_posted(local.date().isoformat(), last_posted)
+
+
+def report_is_for_later_day(report_date, now=None):
+    """True when AIHOT has already published tomorrow's report (evening Eastern)."""
+    return report_date > eastern_time(now).date().isoformat()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true",
                         help="print the Discord payloads; post nothing, save nothing")
     parser.add_argument("--force", action="store_true",
                         help="post even if this report was already posted")
+    parser.add_argument("--scheduled", action="store_true",
+                        help="only post at or after 7 a.m. Eastern, once per day")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -444,8 +489,15 @@ def main(argv=None):
     ):
         parser.error("DISCORD_WEBHOOK_URL is missing or is not a Discord webhook URL")
 
-    report = fetch_report()
     last_posted = read_last_posted()
+    if args.scheduled and not should_post_now(last_posted=last_posted):
+        print("Scheduled run outside the 7 a.m. Eastern window; nothing to do.")
+        return 0
+
+    report = fetch_report()
+    if args.scheduled and not args.force and report_is_for_later_day(report["date"]):
+        print(f"Report {report['date']} is for a later day; nothing to do.")
+        return 0
     if already_posted(report["date"], last_posted) and not (args.force or args.dry_run):
         print(f"Report {report['date']} was already posted; nothing to do.")
         return 0
