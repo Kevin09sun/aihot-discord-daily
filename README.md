@@ -4,7 +4,7 @@ Posts a concise English digest of the [AIHOT](https://aihot.news) daily report t
 
 Each report is posted at 7:00 a.m. Eastern (12:00 UTC in winter, 11:00 UTC in summer). AIHOT publishes the report at 00:00 UTC, the previous evening in Eastern time.
 
-GitHub often starts scheduled runs late, by hours, so the workflow checks every hour instead of relying on one run. A run before 7 a.m. Eastern does nothing. The first run at or after 7 posts, and later runs that day do nothing. If a report is published early, in the evening Eastern time, it waits for the next morning.
+GitHub often starts scheduled runs late or skips them, so the workflow checks every 10 minutes from 11:00 to 14:59 UTC (around 7 a.m. Eastern) and hourly the rest of the day, instead of relying on one run. A run before 7 a.m. Eastern does nothing. The first run at or after 7 posts, and later runs that day do nothing. If a report is published early, in the evening Eastern time, it waits for the next morning.
 
 ## Setup
 
@@ -39,7 +39,7 @@ Under Actions → Daily AI report → Run workflow:
 
 ## Configuration
 
-- **Time:** `POST_HOUR` and `EASTERN` in `aihot_daily.py` set 7 a.m. Eastern; the hourly `cron` line in `.github/workflows/daily.yml` controls how often the time is checked.
+- **Time:** `POST_HOUR` and `EASTERN` in `aihot_daily.py` set 7 a.m. Eastern; the `cron` lines in `.github/workflows/daily.yml` controls how often the time is checked.
 - **Duplicates:** the last posted date is stored in `state/last_posted.txt`.
 
 AIHOT only serves compressed responses, so the script asks for gzip and decompresses what it receives.

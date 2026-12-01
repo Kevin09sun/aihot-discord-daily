@@ -45,8 +45,8 @@ MAX_BATCH_CHARS = 4000
 MAX_MYMEMORY_CHARS = 150  # MyMemory allows 500 bytes per request
 TRANSLATION_PAUSE_SECONDS = 1
 
-# The digest is posted at 7:00 a.m. Eastern. Scheduled runs happen every hour
-# because GitHub starts them late; the first run after that hour posts, and the
+# The digest is posted at 7:00 a.m. Eastern. Scheduled runs happen often
+# because GitHub starts them late or skips them; the first run after that hour posts, and the
 # run also checks that the report is not for a later day.
 POST_HOUR = 7
 EASTERN = ZoneInfo("America/New_York")

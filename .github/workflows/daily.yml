@@ -2,9 +2,11 @@ name: Daily AI report
 
 on:
   schedule:
-    # AIHOT publishes at 00:00 UTC (08:00 Beijing). Check every hour: GitHub
-    # starts scheduled runs late, so the first run at or after 7:00 a.m. Eastern
-    # posts the report, and later runs do nothing that day.
+    # AIHOT publishes at 00:00 UTC (08:00 Beijing). GitHub delays and often
+    # drops scheduled runs, so check every 10 minutes around 7:00 a.m. Eastern
+    # (11:00 UTC in summer, 12:00 in winter) plus hourly as a fallback. The first
+    # run at or after 7:00 a.m. Eastern posts; later runs do nothing that day.
+    - cron: "*/10 11-14 * * *"
     - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
