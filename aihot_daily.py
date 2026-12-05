@@ -37,7 +37,6 @@ MAX_DESCRIPTION = 4000
 MAX_MESSAGE_CHARS = 5800
 MAX_EMBEDS = 10
 MAX_HEADLINE_CHARS = 110
-MAX_SUMMARY_CHARS = 220
 MAX_QUICK_HITS = 5
 MAX_URL_CHARS = 500
 MAX_TRANSLATION_INPUT = 2000
@@ -168,10 +167,7 @@ def normalize(report):
         raise FetchError(f"AIHOT report {report.get('date')} has no items")
     return {
         "date": report["date"],
-        "lead": lead and {
-            "title": clean(lead.get("title")),
-            "summary": clean(lead.get("leadParagraph")),
-        },
+        "lead": lead and {"title": clean(lead.get("title"))},
         "sections": sections,
         "flashes": flashes,
     }
@@ -282,7 +278,7 @@ def translate(digest, translator=translate_texts):
     digest = copy.deepcopy(digest)
     fields = []
     if digest["lead"]:
-        fields += [(digest["lead"], "title"), (digest["lead"], "summary")]
+        fields.append((digest["lead"], "title"))
     items = list(digest["flashes"])
     for section in digest["sections"]:
         if section["label"] not in SECTION_STYLES:
@@ -319,12 +315,6 @@ def short_headline(title):
         if match:
             title = title[: 25 + match.start()]
     return clean(title, MAX_HEADLINE_CHARS)
-
-
-def first_sentence(text):
-    """Return text's first sentence, without stopping at abbreviations like U.S."""
-    match = re.match(r".+?[a-z0-9)\"'%][.!?](?=\s|$)", clean(text))
-    return clean(match.group(0) if match else text, MAX_SUMMARY_CHARS)
 
 
 def headline_line(item):
@@ -367,8 +357,6 @@ def build_embeds(digest):
         title = md(short_headline(lead["title"]))
         url = links.get(lead["title"])
         lines.append(f"**[{title}]({url})**" if url else f"**{title}**")
-        if lead["summary"]:
-            lines.append(md(first_sentence(lead["summary"])))
     for section in digest["sections"]:
         items = []
         for item in section["items"]:

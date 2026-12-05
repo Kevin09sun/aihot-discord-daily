@@ -124,7 +124,7 @@ class NormalizeTests(unittest.TestCase):
         digest = english(items=0, flashes=0)
         description = a.build_embeds(digest)[0]["description"]
         self.assertIn("english 标题0", description)
-        self.assertIn("english 导语", description)
+        self.assertNotIn("english 导语", description)
 
     def test_digest_has_no_gallery(self):
         self.assertNotIn("gallery", a.normalize(report()))
@@ -136,7 +136,6 @@ class TranslateTests(unittest.TestCase):
         item = digest["sections"][0]["items"][0]
         self.assertEqual(item["title"], "english 标题0")
         self.assertEqual(item["url"], "https://example.com/a0")
-        self.assertEqual(digest["lead"]["summary"], "english 导语")
         self.assertEqual(digest["flashes"][0]["title"], "english 标题f0")
 
     def test_does_not_change_the_input(self):
@@ -155,6 +154,7 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(seen.count("标题0"), 1)
         self.assertNotIn("Already English", seen)
         self.assertNotIn("摘要", seen)
+        self.assertNotIn("导语", seen)
         self.assertNotIn("来源", seen)
 
     def test_known_label_is_kept_but_unknown_label_is_translated(self):
@@ -247,20 +247,12 @@ class FormatTests(unittest.TestCase):
     def test_short_headline_has_a_length_limit(self):
         self.assertLessEqual(len(a.short_headline("word " * 100)), a.MAX_HEADLINE_CHARS)
 
-    def test_first_sentence(self):
-        self.assertEqual(a.first_sentence("Stocks fell. Then they rose."), "Stocks fell.")
-        self.assertEqual(a.first_sentence("The U.S. market fell 5%. More."), "The U.S. market fell 5%.")
-        self.assertEqual(a.first_sentence("No full stop here"), "No full stop here")
-        self.assertLessEqual(len(a.first_sentence("word " * 200)), a.MAX_SUMMARY_CHARS)
-
-    def test_header_shows_top_story_with_link_and_one_sentence(self):
+    def test_header_shows_top_story_as_a_linked_headline_without_a_summary(self):
         digest = english()
-        digest["lead"]["summary"] = "First sentence. Second sentence."
         header = a.build_embeds(digest)[0]
         self.assertEqual(header["title"], "📰 Daily AI Report — November 6, 2026")
         self.assertIn("[english 标题0](https://example.com/a0)", header["description"])
-        self.assertIn("First sentence.", header["description"])
-        self.assertNotIn("Second sentence.", header["description"])
+        self.assertNotIn("english 导语", header["description"])
         self.assertNotIn("url", header)
 
     def test_headlines_are_grouped_and_linked(self):
