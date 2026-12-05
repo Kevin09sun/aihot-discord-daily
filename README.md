@@ -21,7 +21,7 @@ Translation needs no key or account. It uses Google Translate's free web endpoin
 
 One compact message:
 
-- The top story, with a one-sentence summary
+- The top story as a linked headline, with no separate summary that repeats it
 - One-line headlines grouped by topic, with long headlines cut to their main clause. Each story appears only once, and quick hits that repeat an already-listed headline are dropped.
 - Up to 5 quick hits (`MAX_QUICK_HITS`)
 - On a quiet day AIHOT may send only a lead, with no sections or quick hits; that lead is posted on its own
