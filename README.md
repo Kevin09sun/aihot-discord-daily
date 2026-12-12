@@ -2,9 +2,11 @@
 
 Posts a concise English digest of the [AIHOT](https://aihot.news) daily report to a Discord channel each day. It runs on GitHub Actions and has no dependencies beyond Python.
 
-Each report is posted at 7:00 a.m. Eastern (12:00 UTC in winter, 11:00 UTC in summer). AIHOT publishes the report at 00:00 UTC, the previous evening in Eastern time.
+The report is posted at 7:00 a.m. Eastern sharp. AIHOT publishes it at 00:00 UTC, the previous evening in Eastern time.
 
-GitHub often starts scheduled runs late or skips them, so the workflow checks every 10 minutes from 11:00 to 14:59 UTC (around 7 a.m. Eastern) and hourly the rest of the day, instead of relying on one run. A run before 7 a.m. Eastern does nothing. The first run at or after 7 posts, and later runs that day do nothing. If a report is published early, in the evening Eastern time, it waits for the next morning.
+GitHub starts scheduled runs hours late or drops most of them, so the workflow does not rely on a run at 7:00. It checks every five minutes from 00:00 to 16:59 UTC (evening through late morning Eastern) and hourly through the afternoon. A run that starts before 7:00 builds the report at once and holds the workflow open until 7:00; a run that starts after 7 posts immediately, as a late catch-up. Later runs that day do nothing. If a report is published early, in the evening Eastern, it waits for the next morning.
+
+A run can wait a long time, so the wait is split across two jobs: the first holds up to five hours and the second, which builds and posts, holds the rest. Both stay under GitHub's six-hour job limit. If GitHub drops every run for the whole evening and morning, the post is late or missing that day; GitHub's scheduler gives no stronger guarantee.
 
 ## Setup
 
@@ -39,7 +41,7 @@ Under Actions → Daily AI report → Run workflow:
 
 ## Configuration
 
-- **Time:** `POST_HOUR` and `EASTERN` in `aihot_daily.py` set 7 a.m. Eastern; the `cron` lines in `.github/workflows/daily.yml` controls how often the time is checked.
+- **Time:** `POST_HOUR`, `EASTERN`, `BUILD_LEAD_SECONDS` and the hold limits in `aihot_daily.py` set 7 a.m. Eastern and how early the report is built; the `cron` lines in `.github/workflows/daily.yml` control how often a run is started.
 - **Duplicates:** the last posted date is stored in `state/last_posted.txt`.
 
 AIHOT only serves compressed responses, so the script asks for gzip and decompresses what it receives.

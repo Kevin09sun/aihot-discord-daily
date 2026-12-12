@@ -72,18 +72,51 @@ class RequestTests(unittest.TestCase):
 
 
 class ScheduleTests(unittest.TestCase):
-    def test_posts_at_seven_in_winter_and_summer(self):
-        # 12:00 UTC is 7:00 a.m. EST; 11:00 UTC is 7:00 a.m. EDT.
-        self.assertTrue(a.should_post_now(dt.datetime(2026, 11, 30, 12, 0, tzinfo=dt.timezone.utc), "2026-11-29"))
-        self.assertTrue(a.should_post_now(dt.datetime(2026, 7, 1, 11, 0, tzinfo=dt.timezone.utc), "2026-06-30"))
+    def plan(self, iso, last_posted="2026-11-29"):
+        return a.scheduled_plan(dt.datetime.fromisoformat(iso), last_posted)
 
-    def test_waits_until_seven_eastern(self):
-        self.assertFalse(a.should_post_now(dt.datetime(2026, 11, 30, 11, 59, tzinfo=dt.timezone.utc), "2026-11-29"))
-        self.assertFalse(a.should_post_now(dt.datetime(2026, 7, 1, 10, 59, tzinfo=dt.timezone.utc), "2026-06-30"))
+    def test_posts_when_seven_has_passed_and_today_is_unposted(self):
+        # 12:00 UTC is 7:00 a.m. EST; 11:00 UTC is 7:00 a.m. EDT.
+        self.assertEqual(self.plan("2026-11-30T12:00+00:00"), ("post", 0))
+        self.assertEqual(self.plan("2026-07-01T11:00+00:00", "2026-06-30"), ("post", 0))
+
+    def test_morning_run_waits_until_ten_minutes_before_seven(self):
+        # 06:00 EST is 11:00 UTC, 50 minutes before the report is built.
+        self.assertEqual(self.plan("2026-11-30T11:00+00:00"), ("hold", 50 * 60))
+
+    def test_run_inside_the_last_ten_minutes_builds_at_once(self):
+        for iso in ("2026-11-30T11:50+00:00", "2026-11-30T11:55+00:00"):
+            self.assertEqual(self.plan(iso), ("hold", 0))
+
+    def test_early_morning_run_holds_until_seven(self):
+        # 02:00 EST is 07:00 UTC, four hours and fifty minutes before the build.
+        self.assertEqual(self.plan("2026-11-30T07:00+00:00"), ("hold", (4 * 60 + 50) * 60))
+
+    def test_evening_run_prepares_tomorrow_morning(self):
+        # 09:00 p.m. EST Nov 30 is 02:00 UTC Dec 1, nine hours and fifty minutes
+        # before tomorrow's build.
+        self.assertEqual(
+            self.plan("2026-12-01T02:00+00:00", "2026-11-30"),
+            ("hold", (9 * 60 + 50) * 60),
+        )
+
+    def test_early_evening_run_is_too_far_from_tomorrow_morning(self):
+        # 07:00 p.m. EST is 00:00 UTC Dec 1, eleven hours and fifty minutes out.
+        self.assertEqual(self.plan("2026-12-01T00:00+00:00", "2026-11-30")[0], "done")
+
+    def test_late_afternoon_run_still_posts_today(self):
+        # 05:00 p.m. EST is 22:00 UTC and today has not been posted.
+        self.assertEqual(self.plan("2026-11-30T22:00+00:00"), ("post", 0))
 
     def test_posts_only_once_per_eastern_day(self):
-        self.assertFalse(a.should_post_now(dt.datetime(2026, 11, 30, 13, 0, tzinfo=dt.timezone.utc), "2026-11-30"))
-        self.assertFalse(a.should_post_now(dt.datetime(2026, 11, 30, 23, 0, tzinfo=dt.timezone.utc), "2026-11-30"))
+        self.assertEqual(self.plan("2026-11-30T13:00+00:00", "2026-11-30")[0], "done")
+        self.assertEqual(self.plan("2026-11-30T23:00+00:00", "2026-11-30")[0], "done")
+
+    def test_seconds_until_post_time(self):
+        six = dt.datetime(2026, 11, 30, 11, 0, tzinfo=dt.timezone.utc)  # 6:00 a.m. EST
+        self.assertEqual(a.seconds_until_post_time(six), 3600)
+        self.assertEqual(a.seconds_until_post_time(six + dt.timedelta(hours=1)), 0)
+        self.assertEqual(a.seconds_until_post_time(six + dt.timedelta(hours=2)), 0)
 
     def test_tomorrows_report_is_held_until_morning(self):
         # 04:00 UTC Dec 1 is 11 p.m. Eastern Nov 30, and Dec 1 in Beijing.

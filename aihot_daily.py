@@ -44,10 +44,17 @@ MAX_BATCH_CHARS = 4000
 MAX_MYMEMORY_CHARS = 150  # MyMemory allows 500 bytes per request
 TRANSLATION_PAUSE_SECONDS = 1
 
-# The digest is posted at 7:00 a.m. Eastern. Scheduled runs happen often
-# because GitHub starts them late or skips them; the first run after that hour posts, and the
-# run also checks that the report is not for a later day.
+# The digest is posted at 7:00 a.m. Eastern. GitHub starts scheduled runs hours
+# late or drops most of them, so a run cannot be trusted to start near 7:00.
+# Instead, a scheduled run that starts early builds the report at once and
+# holds the workflow open until 7:00, and a run that starts after 7 posts
+# immediately. GitHub kills a job after 6 hours, so the wait is split over two
+# jobs: one holds part of it, and the posting job holds the rest after
+# building the report.
 POST_HOUR = 7
+BUILD_LEAD_SECONDS = 10 * 60      # build this long before 7:00, not at 7:00
+HOLD_STEP_SECONDS = 5 * 3600      # longest a single job waits (under the 6-hour limit)
+MAX_HOLD_SECONDS = 2 * HOLD_STEP_SECONDS - BUILD_LEAD_SECONDS
 EASTERN = ZoneInfo("America/New_York")
 
 EMBED_COLOR = 0x5865F2
@@ -444,14 +451,38 @@ def eastern_time(now=None):
     return (now or dt.datetime.now(dt.timezone.utc)).astimezone(EASTERN)
 
 
-def should_post_now(now=None, last_posted=""):
-    """Whether a scheduled run should fetch and post right now.
+def seconds_until_post_time(now=None):
+    """Seconds until 7:00 a.m. Eastern today; 0 once it has passed."""
+    local = eastern_time(now)
+    target = local.replace(hour=POST_HOUR, minute=0, second=0, microsecond=0)
+    return max(0.0, (target - local).total_seconds())
 
-    Wait until 7 a.m. Eastern, and don't post twice on the same Eastern day.
+
+def scheduled_plan(now=None, last_posted=""):
+    """What a scheduled run should do, and how long it waits before building.
+
     Report dates are Beijing dates, which match the Eastern date at that hour.
+
+    - "post": 7 a.m. has passed and today's report is not posted yet; post now.
+      That is the late catch-up when no run survived long enough to hold.
+    - "hold": stay up for the next 7 a.m., building the report once the wait is
+      over; the second value is the seconds before building starts.
+    - "done": today is posted and the next 7 a.m. is too far away for one run
+      to wait for; a later run will take it.
     """
     local = eastern_time(now)
-    return local.hour >= POST_HOUR and not already_posted(local.date().isoformat(), last_posted)
+    today = local.date().isoformat()
+    if already_posted(today, last_posted):
+        build = local.replace(hour=POST_HOUR, minute=0, second=0, microsecond=0)
+        build += dt.timedelta(days=1)
+        build -= dt.timedelta(seconds=BUILD_LEAD_SECONDS)
+        wait = (build - local).total_seconds()
+        return ("hold", wait) if wait <= MAX_HOLD_SECONDS else ("done", wait)
+    seven = local.replace(hour=POST_HOUR, minute=0, second=0, microsecond=0)
+    if local >= seven:
+        return "post", 0.0
+    build = seven - dt.timedelta(seconds=BUILD_LEAD_SECONDS)
+    return "hold", max(0.0, (build - local).total_seconds())
 
 
 def report_is_for_later_day(report_date, now=None):
@@ -466,10 +497,25 @@ def main(argv=None):
     parser.add_argument("--force", action="store_true",
                         help="post even if this report was already posted")
     parser.add_argument("--scheduled", action="store_true",
-                        help="only post at or after 7 a.m. Eastern, once per day")
+                        help="hold for 7 a.m. Eastern, then post once that day")
+    parser.add_argument("--hold", action="store_true",
+                        help="wait for the report to be due, up to one job's share")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+
+    last_posted = read_last_posted()
+
+    if args.hold:
+        action, wait = scheduled_plan(last_posted=last_posted)
+        if action != "hold":
+            print("No 7 a.m. post to wait for in this run; a later run will take it.")
+            return 0
+        nap = min(wait, HOLD_STEP_SECONDS)
+        if nap:
+            print(f"Holding {nap / 60:.0f} minutes until the report is due.")
+            time.sleep(nap)
+        return 0
 
     webhook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not args.dry_run and not webhook.startswith(
@@ -477,10 +523,18 @@ def main(argv=None):
     ):
         parser.error("DISCORD_WEBHOOK_URL is missing or is not a Discord webhook URL")
 
-    last_posted = read_last_posted()
-    if args.scheduled and not should_post_now(last_posted=last_posted):
-        print("Scheduled run outside the 7 a.m. Eastern window; nothing to do.")
-        return 0
+    waiting = False
+    if args.scheduled:
+        action, wait = scheduled_plan(last_posted=last_posted)
+        if action == "done":
+            print("Today's report is already posted; nothing to do.")
+            return 0
+        if action == "hold" and wait > HOLD_STEP_SECONDS:
+            # The holding job did not take its share, so this run is too early
+            # to wait for 7 a.m. inside one job.
+            print("Too early for this run to wait for 7 a.m.; a later run will take it.")
+            return 0
+        waiting = action == "hold"
 
     report = fetch_report()
     if args.scheduled and not args.force and report_is_for_later_day(report["date"]):
@@ -497,6 +551,12 @@ def main(argv=None):
         print(json.dumps(messages, ensure_ascii=False, indent=2))
         print(f"Dry run: built {len(messages)} message(s) for {report['date']}; nothing posted.")
         return 0
+
+    if waiting:
+        wait = seconds_until_post_time()
+        if wait:
+            print(f"Report ready; waiting {wait / 60:.0f} minutes for 7:00 a.m. Eastern.")
+            time.sleep(wait)
 
     post_messages(webhook, messages)
     write_last_posted(report["date"])

@@ -2,12 +2,14 @@ name: Daily AI report
 
 on:
   schedule:
-    # AIHOT publishes at 00:00 UTC (08:00 Beijing). GitHub delays and often
-    # drops scheduled runs, so check every 10 minutes around 7:00 a.m. Eastern
-    # (11:00 UTC in summer, 12:00 in winter) plus hourly as a fallback. The first
-    # run at or after 7:00 a.m. Eastern posts; later runs do nothing that day.
-    - cron: "*/10 11-14 * * *"
-    - cron: "17 * * * *"
+    # AIHOT publishes at 00:00 UTC (08:00 Beijing). GitHub starts scheduled
+    # runs hours late and drops most of them on this repository, so check every
+    # five minutes from the evening through the late morning Eastern (00:00 to
+    # 16:59 UTC), plus hourly through the afternoon as a fallback. A run that
+    # starts before 7:00 a.m. Eastern builds the report and holds the workflow
+    # open until 7:00 sharp; a run that starts after 7 posts right away.
+    - cron: "7-59/5 0-16 * * *"
+    - cron: "23 17-23 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -23,12 +25,32 @@ permissions:
   contents: write
 
 concurrency:
-  group: daily-report
+  # Scheduled runs share one lane, so only one of them waits for 7 a.m.; a
+  # manual run gets its own lane so a long wait never blocks it.
+  group: ${{ github.event_name == 'schedule' && 'daily-report' || format('daily-report-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
-  post:
+  hold:
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Part of the wait for 7 a.m. This job and the posting job each stay well
+    # under GitHub's six-hour job limit.
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Wait until the report is due
+        run: python aihot_daily.py --hold
+
+  post:
+    needs: hold
+    # Run even when the holding job was skipped (a manual run) or failed.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -56,4 +78,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Record posted report"
+          # The report may have waited hours before posting, so a push to the
+          # default branch may have landed in the meantime.
+          git pull --rebase --autostash
           git push
