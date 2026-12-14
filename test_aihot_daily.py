@@ -378,5 +378,18 @@ class StateTests(unittest.TestCase):
             self.assertEqual(a.read_last_posted(path), "2026-11-06")
 
 
+class WorkflowTests(unittest.TestCase):
+    def test_every_checkout_reads_the_newest_main(self):
+        # A queued run that checks out the commit it was queued on misses the
+        # record saved by the run before it, and posts the same report twice.
+        path = Path(__file__).parent / ".github" / "workflows" / "daily.yml"
+        steps = path.read_text(encoding="utf-8").split("- uses: ")[1:]
+        checkouts = [step for step in steps if step.startswith("actions/checkout")]
+        self.assertTrue(checkouts)
+        for step in checkouts:
+            self.assertIn("ref: main", step.split("- name:")[0],
+                          "Add `with: ref: main` to every actions/checkout step.")
+
+
 if __name__ == "__main__":
     unittest.main()
