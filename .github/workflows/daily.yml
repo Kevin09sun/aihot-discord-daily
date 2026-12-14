@@ -39,6 +39,10 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The newest main, not the commit this run was queued on, so the
+          # record of what was posted includes runs that finished meanwhile.
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -53,6 +57,10 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The newest main, not the commit this run was queued on, so the
+          # record of what was posted includes runs that finished meanwhile.
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
